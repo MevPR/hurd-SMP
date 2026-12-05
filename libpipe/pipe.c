@@ -137,7 +137,7 @@ pipe_select_cond_broadcast (struct pipe *pipe)
 
   do
     {
-      pthread_cond_broadcast (&cond->cond);
+      pthread_cond_broadcast (cond->cond);
       cond = cond->next;
     }
   while (cond != last);
@@ -250,22 +250,26 @@ pipe_pair_select (struct pipe *rpipe, struct pipe *wpipe,
     /* ugh */
     {
       int rpipe_blocked, wpipe_blocked;
-      struct pipe_select_cond pending_select;
+      /* Each pipe needs its own list node: one node cannot be on two
+	 lists.  Both wake up the same condition.  */
+      pthread_cond_t pending_cond;
+      struct pipe_select_cond rpipe_select = { .cond = &pending_cond };
+      struct pipe_select_cond wpipe_select = { .cond = &pending_cond };
       size_t wlimit = wpipe->write_limit;
       pthread_mutex_t *lock =
 	(wpipe == rpipe ? &rpipe->lock : &pipe_multiple_lock);
 
-      pthread_cond_init (&pending_select.cond, NULL);
+      pthread_cond_init (&pending_cond, NULL);
 
       pthread_mutex_lock (lock);
       if (rpipe == wpipe)
-	pipe_add_select_cond (rpipe, &pending_select);
+	pipe_add_select_cond (rpipe, &rpipe_select);
       else
 	{
 	  pthread_mutex_lock (&rpipe->lock);
 	  pthread_mutex_lock (&wpipe->lock);
-	  pipe_add_select_cond (rpipe, &pending_select);
-	  pipe_add_select_cond (wpipe, &pending_select);
+	  pipe_add_select_cond (rpipe, &rpipe_select);
+	  pipe_add_select_cond (wpipe, &wpipe_select);
 	}
 
       rpipe_blocked =
@@ -279,8 +283,7 @@ pipe_pair_select (struct pipe *rpipe, struct pipe *wpipe,
 	      pthread_mutex_unlock (&rpipe->lock);
 	      pthread_mutex_unlock (&wpipe->lock);
 	    }
-	  err = pthread_hurd_cond_timedwait_np (&pending_select.cond, lock,
-						tsp);
+	  err = pthread_hurd_cond_timedwait_np (&pending_cond, lock, tsp);
 	  if (rpipe != wpipe)
 	    {
 	      pthread_mutex_lock (&rpipe->lock);
@@ -303,11 +306,11 @@ pipe_pair_select (struct pipe *rpipe, struct pipe *wpipe,
 	}
 
       if (rpipe == wpipe)
-	pipe_remove_select_cond (rpipe, &pending_select);
+	pipe_remove_select_cond (rpipe, &rpipe_select);
       else
 	{
-	  pipe_remove_select_cond (rpipe, &pending_select);
-	  pipe_remove_select_cond (wpipe, &pending_select);
+	  pipe_remove_select_cond (rpipe, &rpipe_select);
+	  pipe_remove_select_cond (wpipe, &wpipe_select);
 	  pthread_mutex_unlock (&rpipe->lock);
 	  pthread_mutex_unlock (&wpipe->lock);
 	}

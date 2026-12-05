@@ -62,11 +62,14 @@ extern struct pipe_class *stream_pipe_class;
 extern struct pipe_class *dgram_pipe_class;
 extern struct pipe_class *seqpack_pipe_class;
 
+/* A select waiting on a pipe, linked into the pipe's PENDING_SELECTS.
+   A select on two pipes links one of these into each pipe; both point to
+   the condition it waits on.  */
 struct pipe_select_cond
 {
   struct pipe_select_cond *next;
   struct pipe_select_cond *prev;
-  pthread_cond_t cond;
+  pthread_cond_t *cond;
 };
 
 /* A unidirectional data pipe; it transfers data from READER to WRITER.  */

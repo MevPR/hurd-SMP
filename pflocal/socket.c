@@ -356,15 +356,13 @@ S_socket_send (struct sock_user *user, struct addr *dest_addr, int flags,
 	    pipe_release_writer (pipe);
 	}
 
-      if (err)
-	/* The send failed, so free any resources it would have consumed
-	   (mig gets rid of memory, but we have to do everything else). */
-	{
-	  if (source_addr)
-	    ports_port_deref (source_addr);
-	  while (num_ports-- > 0)
-	    mach_port_deallocate (mach_task_self (), *ports++);
-	}
+      if (err && source_addr)
+	/* The send failed, so drop the reference it would have consumed.
+	   Not the PORTS: when we return an error, the server loop destroys
+	   the request message, and the rights in it with it; deallocating
+	   them here as well released them twice, and the second time the
+	   names could already denote other rights.  */
+	ports_port_deref (source_addr);
     }
 
   if (dest_sock)

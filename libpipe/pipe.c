@@ -336,6 +336,7 @@ pipe_send (struct pipe *pipe, int noblock, void *source,
 {
   error_t err;
   size_t done;
+  int queued_control = 0;
 
   /* Nothing to do.  */
   if (data_len == 0 && control_len == 0 && num_ports == 0)
@@ -386,6 +387,9 @@ pipe_send (struct pipe *pipe, int noblock, void *source,
 
       if (err)
 	return err;
+
+      /* The control packet, with any PORTS, is in the queue now.  */
+      queued_control = 1;
     }
 
   done = 0;
@@ -454,10 +458,12 @@ pipe_send (struct pipe *pipe, int noblock, void *source,
     }
   while (!noblock && !err && done < data_len);
 
-  if (done)
+  if (done || queued_control)
     {
       /* We have done some of it, we have to report it even in case of
-	 errors. */
+	 errors.  This includes a control packet without data yet: it holds
+	 the PORTS now, so the caller must not release them as it would
+	 after a failure.  */
       /* We leave PIPE locked here, assuming the caller will soon unlock
 	 it and allow others access.  */
       *amount = done;

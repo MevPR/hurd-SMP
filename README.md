@@ -23,17 +23,19 @@ running Debian GNU/Hurd on several CPUs needs the fixes from all three.
 |---|---|
 | [mach-SMP](https://github.com/MevPR/mach-SMP) | GNU Mach kernel (SMP fixes, `smp_pset=default`, tests); investigation notes, tools and test scripts for the whole project; the netdde and rumpkernel patches |
 | **hurd-SMP** (this one) | Hurd libraries and servers (libports, libfshelp, libpager, libpipe, pflocal, console-client) |
-| [hurd-glibc](https://github.com/MevPR/hurd-glibc) | glibc's Hurd port (fork deadlock; `multiple_threads` for glibc ≤ 2.42) |
+| [hurd-glibc](https://github.com/MevPR/hurd-glibc) | glibc's Hurd port (fork deadlock; ids lock and descriptor cells across fork; `multiple_threads` for glibc ≤ 2.42) |
+| [hurd-desktop-utm](https://github.com/MevPR/hurd-desktop-utm) | the desktop image for UTM and QEMU, whose releases ship these fixes; test and debug tools |
 | [chromium-hurd](https://github.com/MevPR/chromium-hurd) | Chromium for the Hurd, used as the acceptance test: it opens and renders https://www.duckduckgo.com on 2 CPUs |
 
 ## Status
 
 | | |
 |---|---|
-| **Fixes** | 7 patches on current upstream master (branch `main` = `smp-fixes` + this README) |
+| **Fixes** | 8 patches on current upstream master (branch `main` = `smp-fixes` + this README) |
 | **Tested** | on Debian GNU/Hurd amd64 (hurd 0.9.git20250801, rebuilt in a Hurd VM with these fixes; libports in the form adapted to that version), together with the gnumach and glibc fixes: a parallel build/sort/tar/find/fork stress test on 2 CPUs passes 6 times out of 6 |
 | **Tested with Chromium** | on Debian GNU/Hurd unstable of November 2026 (hurd 0.9.git20261028, where all 6 patches apply unchanged): with these fixes installed, Chromium opens and renders https://www.duckduckgo.com on 2 CPUs, twice; with Debian's servers without them, the same load made ext2fs report "looked up a bogus port" and the system hang |
 | **Tested with Chromium, 4 CPUs (smp-v1.1)** | with the libpipe fix, Chromium starts reliably on 4 CPUs: 59 of 60 cold starts to a painted page with four VMs booting in parallel; without it pflocal crashed in about one Chromium start in ten under that load |
+| **pflocal: ports of a failed send (desktop v1.2)** | built on hurd 0.9.git20261028 (with the pflocal and libpipe fixes above) and tested on Debian GNU/Hurd amd64 with 4 CPUs: [sendports.c](https://github.com/MevPR/hurd-desktop-utm/blob/main/tests/sendports.c) (200 sends of a descriptor to a socket whose peer is closed) made the kernel log 190 "pflocal deallocating a bogus port" without the fix and none with it; Chromium started again and again on the desktop in 6 VMs for 90 minutes (about 540 starts) without a message and without the X session ending, which happened after an hour before |
 | **Upstream** | prepared for bug-hurd@gnu.org, **not yet sent** |
 
 ## What was fixed
@@ -97,6 +99,21 @@ running Debian GNU/Hurd on several CPUs needs the fixes from all three.
   the condition the thread waits on.
   (`libpipe: give each pipe its own select node in pipe_pair_select`)
 
+- **pflocal: the ports of a failed send were released twice (desktop
+  v1.2).**  When `socket_send` failed (`sendmsg` with `SCM_RIGHTS` on a
+  socket whose peer is gone: `EPIPE`), pflocal deallocated the passed
+  ports itself and returned the error, and the server loop then destroyed
+  the request message with the same rights.  When a name had been reused
+  in between, another right of pflocal went: a client's socket port, or
+  the reply port of another RPC (gnumach: "pflocal looked up a bogus
+  port ... for 21131").  Clients lost their sockets; icewm got SIGLOST
+  on its connection to the X server and the X session ended.  pflocal now
+  leaves the ports to the request's destruction, and `pipe_send` reports
+  a send as done once it has queued the control packet that holds them.
+  (`pflocal: do not release the ports of a failed send twice`;
+  investigation in
+  [hurd-desktop-utm: docs/x-session-siglost.md](https://github.com/MevPR/hurd-desktop-utm/blob/main/docs/x-session-siglost.md))
+
 The investigation behind each fix is in
 [mach-SMP: smp-dev/notes/hang-fork-suspend.md](https://github.com/MevPR/mach-SMP/blob/main/smp-dev/notes/hang-fork-suspend.md).
 
@@ -107,7 +124,7 @@ The investigation behind each fix is in
 | `upstream` | mirror of git.savannah.gnu.org/git/hurd/hurd.git master |
 | `main` | the fix series + this README |
 | `smp-fixes` | the fix series alone, as prepared for bug-hurd |
-| `libports-final-deref`, `libfshelp-rlock-wait`, `libpager-memobjcntl-race`, `pflocal-unbind-race`, `console-late-daemon`, `libpipe-pair-select` | one topic each, on `upstream` |
+| `libports-final-deref`, `libfshelp-rlock-wait`, `libpager-memobjcntl-race`, `pflocal-unbind-race`, `console-late-daemon`, `libpipe-pair-select`, `pflocal-send-ports` | one topic each, on `upstream` |
 
 Work by Magnus Reimann, done together with Claude (an AI model by
 Anthropic).  The GNU Hurd is free software of the GNU project.
